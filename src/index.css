@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,300&display=swap');
+
+@theme {
+  --font-syne: "Syne", sans-serif;
+  --font-dm: "DM Sans", sans-serif;
+  
+  --color-bg: #f5f4ef;
+  --color-surface: #ffffff;
+  --color-border: #e2e0d8;
+  --color-text: #1a1a1a;
+  --color-muted: #888880;
+  --color-gold: #f0c020;
+  --color-gold-light: #fef9e0;
+  --color-gold-dark: #b8900a;
+  --color-green: #2d9e6b;
+  --color-green-light: #d1fae5;
+  --color-blue: #3b6fd4;
+  --color-blue-light: #dbeafe;
+}
+
+@layer base {
+  body {
+    @apply bg-bg font-dm text-text min-h-screen relative;
+  }
+
+  body::before {
+    content: '';
+    @apply fixed inset-0 pointer-events-none z-0;
+    background-image:
+      linear-gradient(rgba(0,0,0,0.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,0,0,0.025) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+}
+
+.skill-cell {
+  @apply w-9 h-9 rounded-full cursor-pointer inline-flex items-center justify-center transition-all duration-150 relative border-2 border-transparent;
+}
+
+.skill-cell:hover {
+  @apply scale-115;
+}
+
+.skill-cell.expert {
+  @apply bg-gold shadow-[0_2px_8px_rgba(240,192,32,0.4)];
+}
+
+.skill-cell.learning {
+  @apply bg-[#d4d0f8] border-[#8b7cf8];
+}
+
+.skill-cell.none {
+  @apply bg-transparent border-dashed border-border opacity-40;
+}
+
+.skill-cell:hover.none {
+  @apply opacity-100 border-muted;
+}
