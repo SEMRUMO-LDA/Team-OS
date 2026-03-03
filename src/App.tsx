@@ -14,16 +14,21 @@ import {
   Trash2, 
   X,
   UserPlus,
-  Cpu
+  Cpu,
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
 import { Person, SkillLevel, FlowState } from './types';
 import { DEFAULT_TEAM, DEFAULT_SKILLS, SKILL_CATEGORIES, TYPE_DEFS } from './constants';
+import { supabase } from './supabaseClient';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'skills' | 'flow'>('skills');
   const [team, setTeam] = useState<Person[]>([]);
   const [skills, setSkills] = useState<string[]>([]);
   const [showSaveIndicator, setShowSaveIndicator] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   // Modal states
   const [personModal, setPersonModal] = useState<{ open: boolean; person: Person | null }>({ open: false, person: null });
@@ -38,128 +43,246 @@ export default function App() {
     level: null
   });
 
-  // Load data
-  useEffect(() => {
-    const savedTeam = localStorage.getItem('teamos_team');
-    const savedSkills = localStorage.getItem('teamos_skills');
-    
-    if (savedTeam) {
-      setTeam(JSON.parse(savedTeam));
-    } else {
-      setTeam(DEFAULT_TEAM);
-    }
+  // Load data from Supabase
+  const fetchData = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      // Helper to check env vars
+      const getEnv = (name: string) => {
+        const val = import.meta.env[name];
+        if (val && val !== `MY_${name.replace('VITE_', '')}`) return val;
+        return import.meta.env[name.replace('VITE_', '')];
+      };
 
-    if (savedSkills) {
-      setSkills(JSON.parse(savedSkills));
-    } else {
-      setSkills(DEFAULT_SKILLS);
+      const url = getEnv('VITE_SUPABASE_URL');
+      const key = getEnv('VITE_SUPABASE_ANON_KEY');
+
+      if (!url || !url.startsWith('http')) {
+        throw new Error('VITE_SUPABASE_URL em falta ou inválido. Verifique se adicionou o URL corretamente aos Secrets.');
+      }
+      if (!key) {
+        throw new Error('VITE_SUPABASE_ANON_KEY em falta. Verifique se adicionou a chave anon aos Secrets.');
+      }
+      if (!supabase) {
+        throw new Error('O cliente Supabase não pôde ser inicializado. Verifique se o URL é válido.');
+      }
+
+      // Fetch skills
+      const { data: skillsData, error: skillsError } = await supabase
+        .from('skills')
+        .select('*')
+        .order('created_at', { ascending: true });
+
+      if (skillsError) throw skillsError;
+
+      // Fetch team
+      const { data: teamData, error: teamError } = await supabase
+        .from('team')
+        .select('*')
+        .order('created_at', { ascending: true });
+
+      if (teamError) throw teamError;
+
+      // If database is empty, seed with defaults
+      if (skillsData.length === 0 && teamData.length === 0) {
+        setSkills(DEFAULT_SKILLS);
+        setTeam(DEFAULT_TEAM);
+      } else {
+        // Sync skills and categories
+        const newSkills: string[] = [];
+        skillsData.forEach(s => {
+          newSkills.push(s.name);
+          if (s.category) {
+            SKILL_CATEGORIES[s.name] = s.category;
+          }
+        });
+        setSkills(newSkills);
+        setTeam(teamData);
+      }
+    } catch (err: any) {
+      console.error('Error fetching data:', err);
+      setError('Erro ao ligar ao Supabase. Verifique as suas variáveis de ambiente e tabelas.');
+      // Fallback to localStorage if Supabase fails
+      const savedTeam = localStorage.getItem('teamos_team');
+      const savedSkills = localStorage.getItem('teamos_skills');
+      if (savedTeam) setTeam(JSON.parse(savedTeam));
+      if (savedSkills) setSkills(JSON.parse(savedSkills));
+    } finally {
+      setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    fetchData();
   }, []);
 
-  // Save data
-  const saveData = (newTeam: Person[], newSkills: string[]) => {
-    localStorage.setItem('teamos_team', JSON.stringify(newTeam));
-    localStorage.setItem('teamos_skills', JSON.stringify(newSkills));
-    setShowSaveIndicator(true);
-    setTimeout(() => setShowSaveIndicator(false), 2000);
-  };
+  const handleCycleSkill = async (personId: string, skillName: string) => {
+    const person = team.find(p => p.id === personId);
+    if (!person) return;
 
-  const handleCycleSkill = (personId: string, skillName: string) => {
-    const newTeam = team.map(p => {
-      if (p.id === personId) {
-        const cur = p.skills[skillName] || 'none';
-        const next: SkillLevel = cur === 'none' ? 'expert' : cur === 'expert' ? 'learning' : 'none';
-        const newSkills = { ...p.skills };
-        if (next === 'none') {
-          delete newSkills[skillName];
-        } else {
-          newSkills[skillName] = next;
-        }
-        return { ...p, skills: newSkills };
-      }
-      return p;
-    });
-    setTeam(newTeam);
-    saveData(newTeam, skills);
-  };
-
-  const handleSavePerson = (name: string, role: string, color: string) => {
-    let newTeam: Person[];
-    if (personModal.person) {
-      newTeam = team.map(p => p.id === personModal.person?.id ? { ...p, name, role, color } : p);
-    } else {
-      const id = 'p_' + Date.now();
-      const parts = name.split(' ');
-      const initials = parts.length >= 2 ? parts[0][0] + parts[1][0] : name.slice(0, 2);
-      newTeam = [...team, { 
-        id, 
-        name, 
-        role, 
-        color, 
-        initials: initials.toUpperCase(), 
-        skills: {} 
-      }];
-    }
-    setTeam(newTeam);
-    saveData(newTeam, skills);
-    setPersonModal({ open: false, person: null });
-  };
-
-  const handleDeletePerson = () => {
-    if (!personModal.person) return;
-    const newTeam = team.filter(p => p.id !== personModal.person?.id);
-    setTeam(newTeam);
-    saveData(newTeam, skills);
-    setPersonModal({ open: false, person: null });
-  };
-
-  const handleSaveSkill = (name: string, category: string) => {
-    let newSkills: string[];
-    let newTeam = [...team];
+    const cur = person.skills[skillName] || 'none';
+    const next: SkillLevel = cur === 'none' ? 'expert' : cur === 'expert' ? 'learning' : 'none';
+    const newSkills = { ...person.skills };
     
-    if (skillModal.index !== null) {
-      const oldName = skills[skillModal.index];
-      newSkills = [...skills];
-      newSkills[skillModal.index] = name;
-      
-      if (oldName !== name) {
-        newTeam = team.map(p => {
-          if (p.skills[oldName]) {
-            const updatedSkills = { ...p.skills };
-            updatedSkills[name] = updatedSkills[oldName];
-            delete updatedSkills[oldName];
-            return { ...p, skills: updatedSkills };
-          }
-          return p;
-        });
-      }
+    if (next === 'none') {
+      delete newSkills[skillName];
     } else {
-      newSkills = [...skills, name];
+      newSkills[skillName] = next;
     }
 
-    if (category) {
-      SKILL_CATEGORIES[name] = category;
-    }
+    // Optimistic update
+    const updatedTeam = team.map(p => p.id === personId ? { ...p, skills: newSkills } : p);
+    setTeam(updatedTeam);
 
-    setSkills(newSkills);
-    setTeam(newTeam);
-    saveData(newTeam, newSkills);
-    setSkillModal({ open: false, index: null });
+    try {
+      const { error: updateError } = await supabase
+        .from('team')
+        .update({ skills: newSkills })
+        .eq('id', personId);
+
+      if (updateError) throw updateError;
+      setShowSaveIndicator(true);
+      setTimeout(() => setShowSaveIndicator(false), 2000);
+    } catch (err) {
+      console.error('Error updating skill:', err);
+      // Rollback on error
+      fetchData();
+    }
   };
 
-  const handleDeleteSkill = () => {
+  const handleSavePerson = async (name: string, role: string, color: string) => {
+    try {
+      if (personModal.person) {
+        // Update
+        const { error: updateError } = await supabase
+          .from('team')
+          .update({ name, role, color })
+          .eq('id', personModal.person.id);
+
+        if (updateError) throw updateError;
+      } else {
+        // Insert
+        const parts = name.split(' ');
+        const initials = parts.length >= 2 ? parts[0][0] + parts[1][0] : name.slice(0, 2);
+        const { error: insertError } = await supabase
+          .from('team')
+          .insert([{ 
+            name, 
+            role, 
+            color, 
+            initials: initials.toUpperCase(), 
+            skills: {} 
+          }]);
+
+        if (insertError) throw insertError;
+      }
+      fetchData();
+      setPersonModal({ open: false, person: null });
+    } catch (err) {
+      console.error('Error saving person:', err);
+      setError('Erro ao guardar pessoa no Supabase.');
+    }
+  };
+
+  const handleDeletePerson = async () => {
+    if (!personModal.person) return;
+    try {
+      const { error: deleteError } = await supabase
+        .from('team')
+        .delete()
+        .eq('id', personModal.person.id);
+
+      if (deleteError) throw deleteError;
+      fetchData();
+      setPersonModal({ open: false, person: null });
+    } catch (err) {
+      console.error('Error deleting person:', err);
+      setError('Erro ao eliminar pessoa no Supabase.');
+    }
+  };
+
+  const handleSaveSkill = async (name: string, category: string) => {
+    try {
+      if (skillModal.index !== null) {
+        const oldName = skills[skillModal.index];
+        
+        // Update skill name in 'skills' table
+        const { error: skillUpdateError } = await supabase
+          .from('skills')
+          .update({ name, category })
+          .eq('name', oldName);
+
+        if (skillUpdateError) throw skillUpdateError;
+
+        // If name changed, update all team members' skills JSON
+        if (oldName !== name) {
+          const updatedTeam = team.map(p => {
+            if (p.skills[oldName]) {
+              const newSkills = { ...p.skills };
+              newSkills[name] = newSkills[oldName];
+              delete newSkills[oldName];
+              return { ...p, skills: newSkills };
+            }
+            return p;
+          });
+
+          // This is a bit complex for a single update, ideally done via RPC or multiple updates
+          // For simplicity in this demo, we'll update each person
+          for (const p of updatedTeam) {
+            if (p.skills !== team.find(tp => tp.id === p.id)?.skills) {
+              await supabase.from('team').update({ skills: p.skills }).eq('id', p.id);
+            }
+          }
+        }
+      } else {
+        // Insert new skill
+        const { error: skillInsertError } = await supabase
+          .from('skills')
+          .insert([{ name, category }]);
+
+        if (skillInsertError) throw skillInsertError;
+      }
+      
+      if (category) {
+        SKILL_CATEGORIES[name] = category;
+      }
+
+      fetchData();
+      setSkillModal({ open: false, index: null });
+    } catch (err) {
+      console.error('Error saving skill:', err);
+      setError('Erro ao guardar skill no Supabase.');
+    }
+  };
+
+  const handleDeleteSkill = async () => {
     if (skillModal.index === null) return;
     const name = skills[skillModal.index];
-    const newSkills = skills.filter((_, i) => i !== skillModal.index);
-    const newTeam = team.map(p => {
-      const updatedSkills = { ...p.skills };
-      delete updatedSkills[name];
-      return { ...p, skills: updatedSkills };
-    });
-    setSkills(newSkills);
-    setTeam(newTeam);
-    saveData(newTeam, newSkills);
-    setSkillModal({ open: false, index: null });
+    try {
+      // Delete from skills table
+      const { error: skillDeleteError } = await supabase
+        .from('skills')
+        .delete()
+        .eq('name', name);
+
+      if (skillDeleteError) throw skillDeleteError;
+
+      // Remove from all team members
+      for (const p of team) {
+        if (p.skills[name]) {
+          const newSkills = { ...p.skills };
+          delete newSkills[name];
+          await supabase.from('team').update({ skills: newSkills }).eq('id', p.id);
+        }
+      }
+
+      fetchData();
+      setSkillModal({ open: false, index: null });
+    } catch (err) {
+      console.error('Error deleting skill:', err);
+      setError('Erro ao eliminar skill no Supabase.');
+    }
   };
 
   // Flow Logic
@@ -248,8 +371,28 @@ export default function App() {
       </nav>
 
       <main className="relative z-10">
-        <AnimatePresence mode="wait">
-          {activeTab === 'skills' ? (
+        {loading ? (
+          <div className="flex flex-col items-center justify-center min-h-[60vh] text-muted">
+            <Loader2 className="animate-spin mb-4" size={40} />
+            <p className="font-syne font-bold">A carregar dados do Supabase...</p>
+          </div>
+        ) : error ? (
+          <div className="flex flex-col items-center justify-center min-h-[60vh] p-8 text-center">
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-8 max-w-md">
+              <AlertCircle className="text-red-500 mx-auto mb-4" size={48} />
+              <h2 className="font-syne font-bold text-xl text-red-900 mb-2">Erro de Ligação</h2>
+              <p className="text-red-700 mb-6">{error}</p>
+              <button 
+                onClick={fetchData}
+                className="font-syne font-bold text-xs px-6 py-3 bg-red-600 text-white rounded-xl hover:bg-red-700 transition-colors flex items-center gap-2 mx-auto"
+              >
+                <RotateCcw size={14} /> Tentar Novamente
+              </button>
+            </div>
+          </div>
+        ) : (
+          <AnimatePresence mode="wait">
+            {activeTab === 'skills' ? (
             <motion.div 
               key="skills"
               initial={{ opacity: 0, y: 10 }}
@@ -623,6 +766,7 @@ export default function App() {
             </motion.div>
           )}
         </AnimatePresence>
+        )}
       </main>
 
       {/* Modals */}
